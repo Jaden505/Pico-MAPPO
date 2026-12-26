@@ -6,15 +6,22 @@ class Key:
         self.position = position
         width, height = 65, 80
         
-        self.sprite = load_sprite('key.png', dimensions=(width, height))
+        # Loaded lazily so headless training and level cloning never require pygame surfaces.
+        self._sprite_size = (width, height)
+        self.sprite = None
         
         self.rect = Rect(position[0], position[1], width, height)
         self.holder = None  # To track which player holds the key
         self.used = False
 
+    def _ensure_sprite(self):
+        if self.sprite is None:
+            self.sprite = load_sprite('key.png', dimensions=self._sprite_size)
+
     def draw(self, screen, offset, dt):
         if self.used:
             return
+        self._ensure_sprite()
         
         if self.holder:
             # If a player holds the key, slowly move it to their position above their head

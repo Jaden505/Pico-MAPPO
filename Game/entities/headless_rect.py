@@ -24,6 +24,8 @@ class Rect():
         return self.y + self.height
 
     def colliderect(self, other):
+        if self.width <= 0 or self.height <= 0 or other.width <= 0 or other.height <= 0:
+            return False
         return (
             self.left < other.right and
             self.right > other.left and

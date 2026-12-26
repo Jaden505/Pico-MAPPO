@@ -13,11 +13,19 @@ class Button:
         
         bottom += 20 # Adjust button position slightly in the ground
         
-        self.button = load_sprite('button.png', (width, height))
-        self.button_pressed = load_sprite('button_pressed.png', (width, height))
+        # Loaded lazily so headless training and level cloning never require pygame surfaces.
+        self._sprite_size = (width, height)
+        self.button = None
+        self.button_pressed = None
         self.rect = Rect(left, bottom - height, width, height)
 
+    def _ensure_sprites(self):
+        if self.button is None:
+            self.button = load_sprite('button.png', self._sprite_size)
+            self.button_pressed = load_sprite('button_pressed.png', self._sprite_size)
+
     def draw(self, screen, offset):
+        self._ensure_sprites()
         if self.is_pressed:
             screen.blit(self.button_pressed, (self.rect.x - offset[0], self.rect.y - offset[1]))
         else:
@@ -25,7 +33,7 @@ class Button:
 
     def toggle(self):
         self.is_pressed = True
-        if self.mode == 'dissapear':
+        if self.mode == 'disappear':
             self.static_obstacle.height = 0
         elif self.mode == 'appear':
             self.static_obstacle.height = self.appear_height

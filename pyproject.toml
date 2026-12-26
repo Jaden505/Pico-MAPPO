@@ -8,7 +8,6 @@ version = "0.1.0"
 description = "Pico Park + multi agent proximy policy optimization training environment"
 requires-python = ">=3.9"
 dependencies = [
-    "argparse>=1.4.0",
     "numpy>=2.0.2",
     "opencv-python>=4.11.0.86",
     "pygame>=2.6.1",
@@ -17,3 +16,6 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["."]
+
+[tool.setuptools.package-data]
+game = ["sprites/*", "level_data/*.json"]

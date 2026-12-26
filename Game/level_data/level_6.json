@@ -1,0 +1,78 @@
+{
+  "level_idx": 6,
+  "name": "Bigger gaps",
+  "static_obstacles": [
+    {
+      "x": -200,
+      "y": 700,
+      "width": 850,
+      "height": 100
+    },
+    {
+      "x": 800,
+      "y": 650,
+      "width": 220,
+      "height": 50
+    },
+    {
+      "x": 1170,
+      "y": 600,
+      "width": 220,
+      "height": 100
+    },
+    {
+      "x": 1540,
+      "y": 550,
+      "width": 220,
+      "height": 150
+    },
+    {
+      "x": 1910,
+      "y": 700,
+      "width": 1400,
+      "height": 100
+    }
+  ],
+  "coins": [
+    {
+      "x": 880,
+      "y": 600,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1250,
+      "y": 550,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1620,
+      "y": 500,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 2100,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 2700,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    }
+  ],
+  "door": {
+    "x": 3000,
+    "y": 700,
+    "is_open": false
+  },
+  "key": {
+    "x": 2400,
+    "y": 620
+  },
+  "buttons": []
+}

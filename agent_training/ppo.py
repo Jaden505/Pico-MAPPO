@@ -1,171 +1,262 @@
-# Proximal Policy Optimization (PPO) implementation for training agents in a multi-agent environment.
-# Using the environment defined in game/env.py to gather experience and train the policy and value networks
+"""MAPPO-style trainer for cooperative multi-agent Pico Park.
 
-from agent_training.actorcritic import ActorCritic
+Actors are decentralized (shared parameters, conditioned on global state + agent
+one-hot + ego features) and the critic is centralized on the global state. All
+agents act simultaneously on joint ticks and share a team reward. PPO updates
+use GAE with value bootstrapping on time-limit truncation.
+"""
 
-from torch.optim import Adam
+from dataclasses import asdict, dataclass
+from typing import Dict, List, Optional
+
+import numpy as np
 import torch
 import torch.nn.functional as F
-import numpy as np
 from torch.distributions import Categorical
-import threading
+from torch.optim import Adam
 
-class PPO:
-    def __init__(self, state_space_shape=77, action_space_shape=4):
-        self.init_hyperparams()
-    
-        self.state_dim = state_space_shape
-        self.action_dim = action_space_shape
-        
-        self.actor = ActorCritic(self.state_dim, self.action_dim)
-        self.critic = ActorCritic(self.state_dim, 1)
-        
-        self.actor_optim = Adam(self.actor.parameters(), lr=self.lr)
-        self.critic_optim = Adam(self.critic.parameters(), lr=self.lr)
-        
-        self.old_action_logs = None
-        
-    def init_hyperparams(self):
-        self.timesteps_per_batch = 3000
-        self.max_timesteps_per_episode = 120
-        self.clip = 0.2
-        self.lr = 3e-4
-        self.gamma = 0.98
-        
-    def calculate_rtgs(self, ep_rewards):
-        G = 0
-        rewards_to_go = []
-        for r in reversed(ep_rewards):
-            G = r + self.gamma * G
-            rewards_to_go.insert(0, G) 
-            
-        return rewards_to_go
-    
-    def gather_experience(self, env, return_dict, thread_id, scheduler):
-        """ Collect experience by running one episode with one of the environments
-        Args:
-            env: Environment instance to run the episode in
-            return_dict: Dictionary to store the results in shared between threads
-            thread_id: ID of the thread (to use as key in return_dict)
-        """
-        ep_rewards = []
-        ep_states = []
-        ep_action_logs = []
-        ep_actions = []
+from agent_training.actorcritic import ActorNetwork, CriticNetwork
 
-        env.reset(scheduler.sample_level())
-        state = env.get_state()
-        done = False
-        success = False
-        
-        for _ in range(self.max_timesteps_per_episode):
-            for agent_id in (a.id for a in env.agents):
-                action_logits = self.actor.forward(torch.tensor(state, dtype=torch.float))
 
-                action_probs = Categorical(logits=action_logits)
-                
-                action = action_probs.sample()
-                action_log = action_probs.log_prob(action)
-                
-                next_state, reward, done, success = env.step(agent_id, action.item())
-            
-                ep_states.append(state)
-                ep_action_logs.append(action_log)
-                ep_rewards.append(reward)
-                ep_actions.append(action)
-                
-                state = next_state
-                
-                if done:
-                    break
-            
-        return_dict[thread_id] = (ep_states, ep_actions, ep_action_logs, ep_rewards, success)
-            
-           
-    def collect_batch_data(self, envs, scheduler):        
-        """Collect batch data by running multiple episodes in parallel using multiple environments
-        Args:
-            envs: List of environment instances to run episodes in parallel
-        Returns:
-            states: Tensor of states collected from the episodes
-            action_logs: Tensor of log probabilities of actions taken
-            rewards_to_go: Tensor of rewards-to-go calculated from the episodes
-        """
-        states = []
-        actions = []
-        action_logs = []
-        rewards_to_go = []
-        completed_levels = {} # key: level_idx, value: success count of successions
-        t = 0
-        
-        # create n threads to collect experience
-        while t < self.timesteps_per_batch:
-            threads = []
-            return_dict = {}
-            
-            n_live_threads = min(len(envs), (self.timesteps_per_batch - t) // self.max_timesteps_per_episode + 1)
-            for i in range(n_live_threads-1):
-                thread = threading.Thread(target=self.gather_experience, args=(envs[i], return_dict, i, scheduler))
-                threads.append(thread)
-                thread.start()
-                
-            # Run a batch on the main thread with visualization for debugging
-            self.gather_experience(envs[-1], return_dict, n_live_threads, scheduler)
-            threads.append(None)  # Placeholder for main thread
-            
-            for i, thread in enumerate(threads):
-                if thread: 
-                    thread.join()
-                    ep_states, ep_actions, ep_action_logs, ep_rewards, success = return_dict[i]
+@dataclass
+class PPOConfig:
+    gamma: float = 0.99
+    gae_lambda: float = 0.95
+    clip: float = 0.2
+    actor_lr: float = 3e-4
+    critic_lr: float = 5e-4
+    entropy_coef: float = 0.01
+    value_coef: float = 0.5
+    max_grad_norm: float = 0.5
+    ppo_epochs: int = 4
+    minibatch_size: int = 512
+    target_kl: Optional[float] = 0.03
+    hidden_dim: int = 256
+    normalize_advantages: bool = True
+    max_episode_steps: int = 1200
+    rollout_ticks: int = 4096
+    seed: int = 42
+
+
+class MAPPO:
+    def __init__(self, config: PPOConfig, actor_obs_dim: int, state_dim: int,
+                 action_dim: int, device: str = 'cpu'):
+        self.config = config
+        self.device = torch.device(device)
+        self.actor_obs_dim = actor_obs_dim
+        self.state_dim = state_dim
+        self.action_dim = action_dim
+
+        self.actor = ActorNetwork(actor_obs_dim, action_dim, config.hidden_dim).to(self.device)
+        self.critic = CriticNetwork(state_dim, config.hidden_dim).to(self.device)
+
+        self.actor_optim = Adam(self.actor.parameters(), lr=config.actor_lr)
+        self.critic_optim = Adam(self.critic.parameters(), lr=config.critic_lr)
+
+    def actor_state_dict(self):
+        return {k: v.detach().cpu() for k, v in self.actor.state_dict().items()}
+
+    @staticmethod
+    def compute_gae(rewards, values, gamma, gae_lambda, bootstrap_value):
+        """Compute GAE advantages and returns for one episode (torch tensors)."""
+        next_values = torch.cat([
+            values[1:],
+            torch.full((1,), float(bootstrap_value), dtype=values.dtype, device=values.device),
+        ])
+        deltas = rewards + gamma * next_values - values
+        advantages = torch.zeros_like(deltas)
+        running = torch.zeros((), dtype=values.dtype, device=values.device)
+        for t in range(deltas.shape[0] - 1, -1, -1):
+            running = deltas[t] + gamma * gae_lambda * running
+            advantages[t] = running
+        returns = advantages + values
+        return advantages, returns
+
+    def _prepare_batch(self, episodes):
+        state_list, return_list, value_list = [], [], []
+        actor_obs_list, action_list, logprob_list, adv_list = [], [], [], []
+        action_mask_list = []
+        cfg = self.config
+
+        for episode in episodes:
+            states = torch.as_tensor(episode['global_states'], dtype=torch.float32, device=self.device)
+            rewards = torch.as_tensor(episode['rewards'], dtype=torch.float32, device=self.device)
+            active_mask = np.asarray(episode['active_mask'], dtype=bool)  # (T, 4)
+            with torch.no_grad():
+                values = self.critic(states)
+                if episode['terminated']:
+                    bootstrap = 0.0
                 else:
-                    ep_states, ep_actions, ep_action_logs, ep_rewards, success = return_dict[n_live_threads]
-                    
-                env_level = envs[i].level_idx
-                if success and env_level == scheduler.level_idx:
-                    completed_levels[env_level] = completed_levels.get(env_level, 0) + 1
-                                    
-                states.extend(ep_states)
-                actions.extend(ep_actions)
-                action_logs.extend(ep_action_logs)
-                rewards_to_go.extend(self.calculate_rtgs(ep_rewards))
-                
-                t += len(ep_rewards)
-                if t >= self.timesteps_per_batch:
-                    break
+                    final_state = torch.as_tensor(
+                        episode['final_state'], dtype=torch.float32, device=self.device
+                    ).unsqueeze(0)
+                    bootstrap = float(self.critic(final_state).item())
 
-        return (
-            torch.tensor(states, dtype=torch.float),
-            torch.tensor(actions, dtype=torch.float),
-            torch.tensor(action_logs, dtype=torch.float),
-            torch.tensor(rewards_to_go, dtype=torch.float),
-            completed_levels
-        )
+            advantages, returns = self.compute_gae(
+                rewards, values, cfg.gamma, cfg.gae_lambda, bootstrap
+            )
+            state_list.append(states)
+            value_list.append(values)
+            return_list.append(returns)
 
-    def learn_actor_critic(self, states, actions, rewards_to_go, action_logs):
-        """Update the actor and critic networks using the collected batch data"""
-        # Calculate advantage
-        V = self.critic.forward(states).squeeze() # Critic state value
-        A_raw = rewards_to_go - V.detach()
-        A = (A_raw - A_raw.mean()) / (A_raw.std() + 1e-10) # Normalize advantage
-        
-        old_action_logs = self.old_action_logs if self.old_action_logs else action_logs.clone()
-        ratios = torch.exp(action_logs - old_action_logs)
-        surr1 = ratios * A 
-        surr2 = torch.clamp(ratios, 1 - self.clip, 1 + self.clip) * A
-        actor_loss = (-torch.min(surr1, surr2)).mean()
-        
-        # Backpropagation for actor network
-        self.actor_optim.zero_grad() # reset gradients 
-        actor_loss.backward()
-        self.actor_optim.step() # update actor network weights
+            flat_mask = active_mask.reshape(-1)
+            repeated_adv = advantages.repeat_interleave(4)
+            adv_list.append(repeated_adv[torch.as_tensor(flat_mask, device=self.device)])
 
-        # Critic loss
-        critic_loss = torch.nn.MSELoss()(V, rewards_to_go)
-        self.critic_optim.zero_grad()
-        critic_loss.backward()
-        self.critic_optim.step()
-        
-        self.old_action_logs = action_logs.clone().detach()
-        
-        print(f"Actor loss: {actor_loss.item():.3f}, Critic loss: {critic_loss.item():.3f}")
-            
+            actor_obs_list.append(torch.as_tensor(
+                episode['actor_obs'], dtype=torch.float32, device=self.device
+            ))
+            action_list.append(torch.as_tensor(
+                episode['actions'], dtype=torch.long, device=self.device
+            ))
+            logprob_list.append(torch.as_tensor(
+                episode['logprobs'], dtype=torch.float32, device=self.device
+            ))
+            action_mask_list.append(torch.as_tensor(
+                episode['action_masks'], dtype=torch.bool, device=self.device
+            ))
+
+        batch = {
+            'states': torch.cat(state_list),
+            'returns': torch.cat(return_list),
+            'old_values': torch.cat(value_list),
+            'actor_obs': torch.cat(actor_obs_list),
+            'actions': torch.cat(action_list),
+            'old_logprobs': torch.cat(logprob_list),
+            'action_masks': torch.cat(action_mask_list),
+            'advantages': torch.cat(adv_list) if adv_list else torch.zeros(0, device=self.device),
+        }
+        if cfg.normalize_advantages and batch['advantages'].numel() > 1:
+            adv = batch['advantages']
+            batch['advantages'] = (adv - adv.mean()) / (adv.std() + 1e-8)
+        return batch
+
+    def _actor_update_epoch(self, batch):
+        cfg = self.config
+        n_samples = batch['actor_obs'].shape[0]
+        totals = {'actor_loss': 0.0, 'entropy': 0.0, 'approx_kl': 0.0, 'clip_fraction': 0.0}
+        if n_samples == 0:
+            return totals, 0.0
+
+        permutation = torch.randperm(n_samples, device=self.device)
+        for start in range(0, n_samples, cfg.minibatch_size):
+            idx = permutation[start:start + cfg.minibatch_size]
+            logits = self.actor(batch['actor_obs'][idx])
+            masked_logits = logits.masked_fill(~batch['action_masks'][idx], -1e9)
+            distribution = Categorical(logits=masked_logits)
+            new_logprobs = distribution.log_prob(batch['actions'][idx])
+            entropy = distribution.entropy().mean()
+
+            old_logprobs = batch['old_logprobs'][idx]
+            ratios = torch.exp(new_logprobs - old_logprobs)
+            advantages = batch['advantages'][idx]
+            surr1 = ratios * advantages
+            surr2 = torch.clamp(ratios, 1 - cfg.clip, 1 + cfg.clip) * advantages
+            policy_loss = -torch.min(surr1, surr2).mean()
+            loss = policy_loss - cfg.entropy_coef * entropy
+
+            self.actor_optim.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.actor.parameters(), cfg.max_grad_norm)
+            self.actor_optim.step()
+
+            with torch.no_grad():
+                log_ratio = new_logprobs - old_logprobs
+                approx_kl = ((torch.exp(log_ratio) - 1) - log_ratio).mean()
+                clip_fraction = ((ratios - 1).abs() > cfg.clip).float().mean()
+
+            weight = idx.shape[0]
+            totals['actor_loss'] += float(loss.item()) * weight
+            totals['entropy'] += float(entropy.item()) * weight
+            totals['approx_kl'] += float(approx_kl.item()) * weight
+            totals['clip_fraction'] += float(clip_fraction.item()) * weight
+
+        return totals, float(n_samples)
+
+    def _critic_update_epoch(self, batch):
+        cfg = self.config
+        n_states = batch['states'].shape[0]
+        total_loss = 0.0
+        permutation = torch.randperm(n_states, device=self.device)
+        for start in range(0, n_states, cfg.minibatch_size):
+            idx = permutation[start:start + cfg.minibatch_size]
+            predictions = self.critic(batch['states'][idx])
+            mse = F.mse_loss(predictions, batch['returns'][idx])
+            loss = cfg.value_coef * mse
+
+            self.critic_optim.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.critic.parameters(), cfg.max_grad_norm)
+            self.critic_optim.step()
+            total_loss += float(mse.item()) * idx.shape[0]
+
+        return total_loss / max(1, n_states)
+
+    def update(self, episodes: List[Dict]):
+        """Run PPO epochs on collected episodes and return training metrics."""
+        if not episodes:
+            return {}
+
+        batch = self._prepare_batch(episodes)
+        with torch.no_grad():
+            residuals = batch['returns'] - batch['old_values']
+            returns_var = torch.var(batch['returns'], unbiased=False)
+            if returns_var > 1e-12:
+                explained_variance = 1.0 - torch.var(residuals, unbiased=False) / returns_var
+            else:
+                explained_variance = torch.tensor(0.0)
+            old_values_metrics = {
+                'explained_variance': float(explained_variance.item()),
+                'value_mean': float(batch['old_values'].mean().item()),
+                'returns_mean': float(batch['returns'].mean().item()),
+            }
+
+        totals = {'actor_loss': 0.0, 'entropy': 0.0, 'approx_kl': 0.0, 'clip_fraction': 0.0}
+        critic_total = 0.0
+        actor_samples = 0.0
+        epochs_run = 0
+
+        for _ in range(self.config.ppo_epochs):
+            actor_stats, n_actor = self._actor_update_epoch(batch)
+            critic_loss = self._critic_update_epoch(batch)
+            for key in totals:
+                totals[key] += actor_stats[key]
+            actor_samples += n_actor
+            critic_total += critic_loss
+            epochs_run += 1
+
+            epoch_kl = actor_stats['approx_kl'] / max(1.0, n_actor)
+            if self.config.target_kl is not None and epoch_kl > 1.5 * self.config.target_kl:
+                break
+
+        metrics = {
+            'actor_loss': totals['actor_loss'] / max(1.0, actor_samples),
+            'critic_loss': critic_total / max(1, epochs_run),
+            'entropy': totals['entropy'] / max(1.0, actor_samples),
+            'approx_kl': totals['approx_kl'] / max(1.0, actor_samples),
+            'clip_fraction': totals['clip_fraction'] / max(1.0, actor_samples),
+            'explained_variance': old_values_metrics['explained_variance'],
+            'value_mean': old_values_metrics['value_mean'],
+            'returns_mean': old_values_metrics['returns_mean'],
+            'ppo_epochs_run': epochs_run,
+            'actor_transitions': int(batch['actor_obs'].shape[0]),
+            'critic_states': int(batch['states'].shape[0]),
+        }
+        return metrics
+
+    # ------------------------------------------------------------------
+    # Checkpoints
+    # ------------------------------------------------------------------
+    def state_dict(self):
+        return {
+            'actor': self.actor.state_dict(),
+            'critic': self.critic.state_dict(),
+            'config': asdict(self.config),
+            'actor_obs_dim': self.actor_obs_dim,
+            'state_dim': self.state_dim,
+            'action_dim': self.action_dim,
+        }
+
+    def load_state_dict(self, state):
+        self.actor.load_state_dict(state['actor'])
+        self.critic.load_state_dict(state['critic'])

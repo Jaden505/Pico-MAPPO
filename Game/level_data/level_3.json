@@ -1,0 +1,72 @@
+{
+  "level_idx": 3,
+  "name": "Pit gap",
+  "static_obstacles": [
+    {
+      "x": -200,
+      "y": 700,
+      "width": 850,
+      "height": 100
+    },
+    {
+      "x": 1530,
+      "y": 700,
+      "width": 2230,
+      "height": 100
+    },
+    {
+      "x": 780,
+      "y": 700,
+      "width": 220,
+      "height": 110
+    },
+    {
+      "x": 1100,
+      "y": 700,
+      "width": 350,
+      "height": 90
+    }
+  ],
+  "coins": [
+    {
+      "x": 690,
+      "y": 610,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1000,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 2000,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1430,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1580,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    }
+  ],
+  "door": {
+    "x": 2700,
+    "y": 700,
+    "is_open": false
+  },
+  "key": {
+    "x": 1600,
+    "y": 570
+  },
+  "buttons": []
+}

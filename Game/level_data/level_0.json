@@ -1,0 +1,39 @@
+{
+  "level_idx": 0,
+  "name": "Simple walk",
+  "static_obstacles": [
+    {
+      "x": -200,
+      "y": 700,
+      "width": 2600,
+      "height": 100
+    }
+  ],
+  "coins": [
+    {
+      "x": 650,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1000,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1400,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    }
+  ],
+  "door": {
+    "x": 1800,
+    "y": 700,
+    "is_open": true
+  },
+  "key": null,
+  "buttons": []
+}

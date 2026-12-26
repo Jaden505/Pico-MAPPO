@@ -8,11 +8,21 @@ class Door:
         self.left = left
         width, height = 130, 130
         
-        self.sprite_closed = load_sprite('door_closed.png')
-        self.sprite_open = load_sprite('door_open.png')
+        # Loaded lazily so headless training and level cloning never require pygame surfaces.
+        self._sprites_loaded = False
+        self.sprite_closed = None
+        self.sprite_open = None
         self.rect = Rect(left, bottom - height, width, height)
 
+    def _ensure_sprites(self):
+        if self._sprites_loaded:
+            return
+        self.sprite_closed = load_sprite('door_closed.png')
+        self.sprite_open = load_sprite('door_open.png')
+        self._sprites_loaded = True
+
     def draw(self, screen, offset):
+        self._ensure_sprites()
         if self.is_open:
             screen.blit(self.sprite_open, (self.rect.x - offset[0], self.rect.y - offset[1]))
         else:

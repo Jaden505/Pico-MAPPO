@@ -1,0 +1,48 @@
+{
+  "level_idx": 2,
+  "name": "Basic key pickup",
+  "static_obstacles": [
+    {
+      "x": -200,
+      "y": 700,
+      "width": 2400,
+      "height": 100
+    }
+  ],
+  "coins": [
+    {
+      "x": 700,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1300,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 900,
+      "y": 550,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1080,
+      "y": 560,
+      "width": 30,
+      "height": 30
+    }
+  ],
+  "door": {
+    "x": 1900,
+    "y": 700,
+    "is_open": false
+  },
+  "key": {
+    "x": 980,
+    "y": 480
+  },
+  "buttons": []
+}

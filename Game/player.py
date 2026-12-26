@@ -6,8 +6,11 @@ import cv2
 import os
 
 class Player:
+    _headless_size = None
+
     def __init__(self, init_pos, color='blue', visualize=False):
         color_map = PLAYER_COLOR_MAPS[color] if color != 'blue' else {}
+        self.slot = None
         
         if visualize:
             # Sprites    
@@ -34,9 +37,13 @@ class Player:
             self.anim_timer = 0
             self.anim_speed = 0.15  # seconds per frame
         else:
-            sprite_path = os.path.join(SPRITES_DIR, 'pico_stand.png')
-            default_sprite = cv2.imread(sprite_path, cv2.IMREAD_UNCHANGED)
-            self.width, self.height = default_sprite.shape[1], default_sprite.shape[0]
+            if Player._headless_size is None:
+                sprite_path = os.path.join(SPRITES_DIR, 'pico_stand.png')
+                default_sprite = cv2.imread(sprite_path, cv2.IMREAD_UNCHANGED)
+                if default_sprite is None:
+                    raise FileNotFoundError(f"Could not read player sprite: {sprite_path}")
+                Player._headless_size = (default_sprite.shape[1], default_sprite.shape[0])
+            self.width, self.height = Player._headless_size
         
         # Orientation
         self.facing_left = False
@@ -46,7 +53,7 @@ class Player:
         self.init_pos = init_pos
         self.x, self.y = init_pos[0], init_pos[1]
         self.vx, self.vy = 0, 0
-        self.acx, self.acy = 10000, 45000 
+        self.acx, self.acy = 15000, 45000 
         
         self.jump_gravity = 40
         

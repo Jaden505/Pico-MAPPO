@@ -14,7 +14,7 @@ class Game:
         self.screen = pygame.display.set_mode((self.screen_width, self.screen_height))
         self.clock = pygame.time.Clock()
         
-        self.player = Player((100, 620))  # on floor (700 - 80)
+        self.player = Player((100, 620), visualize=True)  # on floor (700 - 80)
         self.agents = [
             # Player((200, 620), 'yellow'),
             # Player((300, 620), 'red'),
@@ -28,7 +28,7 @@ class Game:
         self.static_obstacles = level["static_obstacles"]
         self.door = level["door"]
         self.key = level["key"]
-        self.button = level["button"]
+        self.buttons = level["buttons"]
         self.coins = level["coins"]
         
     def draw_objects(self, offset, dt):
@@ -43,8 +43,8 @@ class Game:
         if self.key:
             self.key.draw(self.screen, offset, dt)
        
-        if self.button:
-            self.button.draw(self.screen, offset)
+        for button in self.buttons:
+            button.draw(self.screen, offset)
             
         for a in self.agents_and_player:
             self.screen.blit(a.sprite, (a.x - offset[0], a.y - offset[1]))
@@ -62,13 +62,15 @@ class Game:
             
             if self.door and a.rect.colliderect(self.door.rect) and a.has_key: # Open door
                 self.door.toggle()
-                self.key.used = True
+                if self.key:
+                    self.key.used = True
                 
             if a.rect.colliderect(self.door.rect) and self.door.is_open:
                 self.agents_and_player.remove(a)
                 
-            if self.button and a.rect.colliderect(self.button.rect) and not self.button.is_pressed:
-                self.button.toggle()
+            for button in self.buttons:
+                if a.rect.colliderect(button.rect) and not button.is_pressed:
+                    button.toggle()
                 
     def move_objects(self, xmin_limit, xmax_limit, dt):        
         for ap in self.agents_and_player:

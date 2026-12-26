@@ -43,9 +43,9 @@ def recolor_image(surface, color_map):
     return surface
 
 def find_outer_x_limits(player_agents, screen_width, sprite_width=80):
-    """Find the mutual x center of all player agents."""
+    """Find the camera x limits around the mutual center of all player agents."""
     if not player_agents:
-        return 0
+        return -(screen_width / 2) + (sprite_width / 2), (screen_width / 2) - (sprite_width / 2)
 
     # first find mutual x center
     x_positions = [a.x for a in player_agents]

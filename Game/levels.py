@@ -1,143 +1,91 @@
-from game.entities import Door, Key, Button
+import copy
+import json
+from pathlib import Path
+
+from game.entities import Button, Door, Key
 from game.entities.headless_rect import Rect
+
+LEVEL_DATA_DIR = Path(__file__).resolve().parent / "level_data"
+MAX_BUTTONS_PER_LEVEL = 4
+SOLO_MAX_LEVEL_IDX = 6
+VALID_LEVEL_MODES = ("solo", "coop")
+
+
+def _resolve_level_mode(data, level_idx):
+    mode = data.get("mode")
+    if mode is None:
+        mode = "solo" if level_idx <= SOLO_MAX_LEVEL_IDX else "coop"
+    if mode not in VALID_LEVEL_MODES:
+        raise ValueError(f"Invalid level mode {mode!r}; expected one of {VALID_LEVEL_MODES}")
+    return mode
+
+
+def _build_rect(data):
+    return Rect(data["x"], data["y"], data["width"], data["height"])
+
+
+def _build_level(data, path):
+    obstacles = [_build_rect(o) for o in data.get("static_obstacles", [])]
+    coins = [_build_rect(c) for c in data.get("coins", [])]
+
+    door_data = data.get("door")
+    if door_data is None:
+        raise ValueError(f"{path}: level needs a door")
+    door = Door((door_data["x"], door_data["y"]), is_open=door_data.get("is_open", False))
+
+    key_data = data.get("key")
+    key = Key((key_data["x"], key_data["y"])) if key_data else None
+
+    buttons_data = data.get("buttons", [])
+    if len(buttons_data) > MAX_BUTTONS_PER_LEVEL:
+        raise ValueError(f"{path}: max {MAX_BUTTONS_PER_LEVEL} buttons per level")
+    buttons = []
+    for button_data in buttons_data:
+        target = button_data.get("target")
+        if not isinstance(target, int) or not 0 <= target < len(obstacles):
+            raise ValueError(f"{path}: button target {target!r} must be an obstacle index")
+        buttons.append(Button(
+            (button_data["x"], button_data["y"]),
+            obstacles[target],
+            mode=button_data.get("mode", "appear"),
+            appear_height=button_data.get("appear_height", 100),
+        ))
+
+    level_idx = data.get("level_idx", 0)
+    return {
+        "level_idx": level_idx,
+        "name": data.get("name", ""),
+        "mode": _resolve_level_mode(data, level_idx),
+        "static_obstacles": obstacles,
+        "coins": coins,
+        "door": door,
+        "key": key,
+        "buttons": buttons,
+        # Keep the source blueprint so each environment can build isolated live objects.
+        "raw_data": copy.deepcopy(data),
+        "source_path": str(path),
+    }
+
+
+def clone_level(level):
+    """Return a fresh level with independent mutable entities.
+
+    Level dicts contain live Rect/Door/Key/Button objects. Sharing those between
+    environments or episodes corrupts state when buttons/door/key mutate. Rebuilding
+    from the stored raw JSON blueprint guarantees isolation without pickling pygame
+    surfaces.
+    """
+    raw_data = level.get("raw_data")
+    if raw_data is None:
+        raise ValueError("Level is missing raw_data blueprint; cannot clone safely")
+    return _build_level(copy.deepcopy(raw_data), level.get("source_path", "<clone>"))
 
 
 def get_levels():
     levels = []
-
-    # Level 0 – Simple walk, open door jump over small block
-    levels.append({
-        "level_idx": 0,
-        "static_obstacles": [Rect(0, 700, 2000, 100), Rect(1000, 600, 100, 100)],
-        "coins": [Rect(950, 550, 30, 30), Rect(1050, 550, 30, 30)], # enourage jumping
-        "door": Door((1800, 700), is_open=True),
-        "key": None,
-        "button": None
-    })
-
-    # Level 1 – Basic key pickup
-    levels.append({
-        "level_idx": 1,
-        "static_obstacles": [Rect(-500, 700, 2500, 100)],
-        # encourage collecting key first with coins near key 
-        "coins": [Rect(750, 550, 30, 30), Rect(820, 620, 30, 30), Rect(900, 550, 30, 30)],
-        "door": Door((1800, 700)),
-        "key": Key((800, 450)),
-        "button": None
-    })
-
-    # Level 2 – Platform jumps to key
-    levels.append({
-        "level_idx": 2,
-        "static_obstacles": [
-            Rect(0, 700, 2000, 100),
-            Rect(600, 600, 120, 100),
-            Rect(800, 520, 120, 100),
-            Rect(1000, 420, 120, 100)
-        ],
-        "coins": [Rect(620, 550, 30, 30), Rect(820, 470, 30, 30), Rect(1020, 370, 30, 30)],
-        "door": Door((1800, 700)),
-        "key": Key((1040, 340)),
-        "button": None
-    })
-
-    # Level 3 – Pit gap
-    levels.append({
-        "level_idx": 3,
-        "static_obstacles": [
-            Rect(0, 700, 700, 100),
-            Rect(800, 700, 1800, 100)
-        ],
-        "coins": [Rect(200, 650, 30, 30), Rect(700, 650, 30, 30), Rect(1200, 650, 30, 30), 
-                    Rect(900, 550, 30, 30), Rect(1000, 550, 30, 30)
-                    ],
-        "door": Door((2000, 700)),
-        "key": Key((900, 450)),
-        "button": None
-    })
-
-    # Level 4 – Staggered platforms
-    levels.append({
-        "level_idx": 4,
-        "static_obstacles": [
-            Rect(0, 700, 300, 100),
-            Rect(400, 650, 300, 100),
-            Rect(800, 600, 300, 100),
-            Rect(1200, 700, 1000, 100)
-        ],
-        # Coins to encourage jumping on all platforms
-        "coins": [Rect(250, 650, 30, 30),
-                    Rect(450, 600, 30, 30), Rect(650, 600, 30, 30),
-                    Rect(850, 550, 30, 30), Rect(1050, 550, 30, 30)
-                    ],
-        "door": Door((2000, 700)),
-        "key": Key((850, 520)),
-        "button": None
-    })
-
-    # Level 5 – Button raises bridge
-    bridge = Rect(1000, 650, 200, 0)
-    levels.append({
-        "level_idx": 5,
-        "static_obstacles": [
-            Rect(-200, 700, 1100, 100),
-            Rect(1200, 700, 1800, 100),
-            bridge
-        ],
-        # Coins to encourage going to key and button first
-        "coins": [
-                    Rect(-50, 650, 30, 30), Rect(-70, 550, 30, 30),
-                    Rect(900, 550, 30, 30), Rect(1080, 600, 30, 30),
-                    Rect(1300, 650, 30, 30), Rect(1700, 650, 30, 30)
-                    ],
-        "door": Door((2900, 700)),
-        "key": Key((-100, 450)),
-        "button": Button((850, 700), bridge, mode='appear', appear_height=50)
-    })
-
-    # Level 6 – Multi-jump to key
-    bridge = Rect(800, 700, 200, 0)
-    levels.append({
-        "level_idx": 6,
-        "static_obstacles": [
-            Rect(0, 700, 800, 100),
-            Rect(1000, 650, 200, 100),
-            bridge,
-            Rect(1300, 600, 200, 100),
-            Rect(1600, 700, 2000, 100)
-        ],
-        # Coins to encourage going stacking players for jump annd under key to stack
-        "coins": [
-                    Rect(900, 450, 30, 30), Rect(400, 650, 30, 30),
-                    Rect(1050, 600, 30, 30), Rect(800, 500, 30, 30),
-                    Rect(1350, 550, 30, 30), Rect(1650, 650, 30, 30),
-                    Rect(1400, 420, 30, 30), Rect(1350, 450, 30, 30),
-                    Rect(1480, 450, 30, 30)
-                        ],
-        "door": Door((2800, 700)),
-        "key": Key((1400, 300)),
-        "button": Button((1050, 650), bridge, mode='appear', appear_height=50)
-    })
-
-    # Level 7 – Button removes wall
-    wall = Rect(1000, 500, 100, 200)
-    levels.append({
-        "level_idx": 7,
-        "static_obstacles": [
-            Rect(0, 700, 1000, 100),
-            wall,
-            Rect(500, 550, 100, 30),
-            Rect(600, 450, 100, 30),
-            Rect(1150, 700, 2000, 100)
-        ],
-        "coins": [
-                    Rect(400, 550, 30, 30), Rect(1050, 550, 30, 30),
-                    Rect(550, 500, 30, 30), Rect(650, 400, 30, 30),
-                    Rect(1200, 650, 30, 30), Rect(1600, 650, 30, 30)
-                    ],
-        "door": Door((2800, 700)),
-        "key": Key((700, 620)),
-        "button": Button((650, 450), wall, mode='dissapear')
-    })
-
+    for path in sorted(LEVEL_DATA_DIR.glob("level_*.json")):
+        with open(path, encoding="utf-8") as file:
+            data = json.load(file)
+        levels.append(_build_level(data, path))
+    levels.sort(key=lambda level: level["level_idx"])
     return levels

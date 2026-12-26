@@ -1,0 +1,96 @@
+{
+  "level_idx": 4,
+  "name": "Staggered platforms",
+  "static_obstacles": [
+    {
+      "x": -200,
+      "y": 700,
+      "width": 850,
+      "height": 100
+    },
+    {
+      "x": 760,
+      "y": 640,
+      "width": 250,
+      "height": 60
+    },
+    {
+      "x": 1120,
+      "y": 560,
+      "width": 250,
+      "height": 140
+    },
+    {
+      "x": 1480,
+      "y": 480,
+      "width": 250,
+      "height": 220
+    },
+    {
+      "x": 1080,
+      "y": 700,
+      "width": 1300,
+      "height": 100
+    },
+    {
+      "x": 2500,
+      "y": 700,
+      "width": 600,
+      "height": 80
+    }
+  ],
+  "coins": [
+    {
+      "x": 850,
+      "y": 590,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1200,
+      "y": 510,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1640,
+      "y": 430,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 2360,
+      "y": 650,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1180,
+      "y": 420,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 1500,
+      "y": 430,
+      "width": 30,
+      "height": 30
+    },
+    {
+      "x": 2560,
+      "y": 640,
+      "width": 30,
+      "height": 30
+    }
+  ],
+  "door": {
+    "x": 2800,
+    "y": 700,
+    "is_open": false
+  },
+  "key": {
+    "x": 1210,
+    "y": 370
+  },
+  "buttons": []
+}
